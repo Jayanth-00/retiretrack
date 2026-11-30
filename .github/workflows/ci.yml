@@ -66,7 +66,7 @@ jobs:
         run: docker build -t ${{ matrix.service }}:ci services/${{ matrix.service }}
       - name: Trivy image scan
         if: ${{ hashFiles(format('services/{0}/Dockerfile', matrix.service)) != '' }}
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ matrix.service }}:ci
           severity: HIGH,CRITICAL
