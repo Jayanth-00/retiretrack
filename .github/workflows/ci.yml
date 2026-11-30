@@ -3,15 +3,72 @@ name: ci
 on:
   pull_request:
   push:
-   
+
+permissions:
+  contents: read
 
 jobs:
+  # 1. Secrets committed by mistake (code + git history)
   secret-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # full history, so old commits get scanned too
+          fetch-depth: 0
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 2. SAST: insecure code patterns in the Python services
+  sast:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep scan
+        run: >
+          semgrep scan
+          --config p/python
+          --config p/owasp-top-ten
+          --error
+          --metrics=off
+          services/
+
+  # 3. Dependencies with known vulnerabilities
+  dependency-scan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [participant-service, contribution-service, claims-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit -r services/${{ matrix.service }}/requirements.txt
+
+  # 4. Build each image, then scan it for HIGH/CRITICAL issues
+  image-scan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [participant-service, contribution-service, claims-service]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        if: ${{ hashFiles(format('services/{0}/Dockerfile', matrix.service)) != '' }}
+        run: docker build -t ${{ matrix.service }}:ci services/${{ matrix.service }}
+      - name: Trivy image scan
+        if: ${{ hashFiles(format('services/{0}/Dockerfile', matrix.service)) != '' }}
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ matrix.service }}:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
